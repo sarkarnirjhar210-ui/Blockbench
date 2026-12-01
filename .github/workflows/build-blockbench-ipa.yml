@@ -42,7 +42,6 @@ jobs:
       - name: Assemble Clean Web Assets (www)
         run: |
           mkdir -p cap-app/www
-          # Copy only the runtime web assets (skip Electron/node_modules/src)
           for item in index.html dist css assets font lib lang manifest.webmanifest favicon.png icon_maskable.png; do
             if [ -e "blockbench/$item" ]; then
               cp -R "blockbench/$item" cap-app/www/
@@ -53,8 +52,8 @@ jobs:
         working-directory: cap-app
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/ios
-          npm install -D @capacitor/cli
+          npm install @capacitor/core@8.5.0 @capacitor/ios@8.5.0
+          npm install -D @capacitor/cli@8.5.0
 
           npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
           npx cap add ios
@@ -72,7 +71,6 @@ jobs:
       - name: Build Unsigned .app with xcodebuild
         working-directory: cap-app/ios/App
         run: |
-          # Support both CocoaPods (.xcworkspace) and SPM (.xcodeproj)
           if [ -d "App.xcworkspace" ]; then
             BUILD_TARGET="-workspace App.xcworkspace"
           else
