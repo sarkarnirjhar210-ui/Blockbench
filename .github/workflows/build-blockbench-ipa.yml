@@ -115,7 +115,7 @@ jobs:
         working-directory: cap-app
         run: |
           npm init -y
-          npm install @capacitor/core@8.5.0 @capacitor/ios@8.5.0 @capacitor/filesystem@8.5.0 @capacitor/share@8.5.0
+          npm install @capacitor/core@8.5.0 @capacitor/ios@8.5.0 @capacitor/filesystem@8 @capacitor/share@8
           npm install -D @capacitor/cli@8.5.0
 
           npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
@@ -169,7 +169,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UIStatusBarHidden bool true" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Set :UIStatusBarHidden true" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance false" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST"
 
       - name: Build Unsigned .app with xcodebuild
         working-directory: cap-app/ios/App
