@@ -1,0 +1,115 @@
+name: Build Blockbench iPadOS (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      blockbench_ref:
+        description: 'Blockbench branch or tag (e.g. master)'
+        required: true
+        default: 'master'
+        type: string
+      bundle_id:
+        description: 'iOS Bundle Identifier'
+        required: true
+        default: 'com.custom.blockbench'
+        type: string
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Clone Blockbench
+        uses: actions/checkout@v4
+        with:
+          repository: JannisX11/blockbench
+          ref: ${{ inputs.blockbench_ref }}
+          path: blockbench
+          fetch-depth: 1
+
+      - name: Build Blockbench Web Bundle
+        working-directory: blockbench
+        run: |
+          npm install
+          npm run build-web
+
+      - name: Assemble Clean Web Assets (www)
+        run: |
+          mkdir -p cap-app/www
+          # Copy only the runtime web assets (skip Electron/node_modules/src)
+          for item in index.html dist css assets font lib lang manifest.webmanifest favicon.png icon_maskable.png; do
+            if [ -e "blockbench/$item" ]; then
+              cp -R "blockbench/$item" cap-app/www/
+            fi
+          done
+
+      - name: Initialize Capacitor & Add iOS Platform
+        working-directory: cap-app
+        run: |
+          npm init -y
+          npm install @capacitor/core @capacitor/ios
+          npm install -D @capacitor/cli
+
+          npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Enable iPadOS Files App Access in Info.plist
+        working-directory: cap-app
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$PLIST"
+
+      - name: Build Unsigned .app with xcodebuild
+        working-directory: cap-app/ios/App
+        run: |
+          # Support both CocoaPods (.xcworkspace) and SPM (.xcodeproj)
+          if [ -d "App.xcworkspace" ]; then
+            BUILD_TARGET="-workspace App.xcworkspace"
+          else
+            BUILD_TARGET="-project App.xcodeproj"
+          fi
+
+          xcodebuild $BUILD_TARGET \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath ./build_out \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package Unsigned IPA
+        working-directory: cap-app/ios/App
+        run: |
+          APP_PATH=$(find ./build_out -name "App.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: App.app not found!"
+            exit 1
+          fi
+
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/Blockbench.app
+          rm -rf Payload/Blockbench.app/_CodeSignature
+
+          zip -r -y -q Blockbench-iPadOS-unsigned.ipa Payload
+          ls -lh Blockbench-iPadOS-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Blockbench-iPadOS-unsigned-ipa
+          path: cap-app/ios/App/Blockbench-iPadOS-unsigned.ipa
+          retention-days: 14
