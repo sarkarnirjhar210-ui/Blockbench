@@ -48,7 +48,7 @@ jobs:
             fi
           done
 
-      - name: Initialize Capacitor & Add iOS Platform
+      - name: Initialize Capacitor & Configure Smooth iPadOS Settings
         working-directory: cap-app
         run: |
           npm init -y
@@ -56,10 +56,47 @@ jobs:
           npm install -D @capacitor/cli@8.5.0
 
           npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
+
+          # Configure Capacitor iOS to stop jittery WebView scroll/zoom and fix safe-area insets
+          cat <<EOF > capacitor.config.json
+          {
+            "appId": "${{ inputs.bundle_id }}",
+            "appName": "Blockbench",
+            "webDir": "www",
+            "ios": {
+              "contentInset": "always",
+              "scrollEnabled": false,
+              "zoomEnabled": false,
+              "allowsLinkPreview": false,
+              "backgroundColor": "#21252b"
+            }
+          }
+          EOF
+
           npx cap add ios
           npx cap sync ios
 
-      - name: Enable iPadOS Files App Access in Info.plist
+      - name: Apply Official Blockbench App Icon
+        run: |
+          ICON_SRC=""
+          for candidate in blockbench/icon_maskable.png blockbench/icon.png blockbench/favicon.png; do
+            if [ -f "$candidate" ]; then
+              ICON_SRC="$candidate"
+              break
+            fi
+          done
+
+          if [ -n "$ICON_SRC" ]; then
+            echo "Using icon source: $ICON_SRC"
+            ICON_SET="cap-app/ios/App/App/Assets.xcassets/AppIcon.appiconset"
+            TARGET_ICON=$(find "$ICON_SET" -name "*.png" | head -n 1)
+            if [ -z "$TARGET_ICON" ]; then
+              TARGET_ICON="$ICON_SET/AppIcon-512@2x.png"
+            fi
+            sips -z 1024 1024 -s format png "$ICON_SRC" --out "$TARGET_ICON"
+          fi
+
+      - name: Configure Info.plist (Hide Status Bar & Enable Files Access)
         working-directory: cap-app
         run: |
           PLIST="ios/App/App/Info.plist"
@@ -67,6 +104,10 @@ jobs:
             /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIStatusBarHidden bool true" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :UIStatusBarHidden true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance false" "$PLIST"
 
       - name: Build Unsigned .app with xcodebuild
         working-directory: cap-app/ios/App
