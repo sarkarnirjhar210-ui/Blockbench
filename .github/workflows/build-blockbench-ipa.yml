@@ -48,6 +48,25 @@ jobs:
             fi
           done
 
+      - name: Inject Smooth Touch & Pixel Ratio Patch
+        run: |
+          cat <<'EOF' >> cap-app/www/index.html
+          <style>
+            html, body, #preview, canvas {
+              touch-action: none !important;
+              -webkit-user-select: none !important;
+              -webkit-touch-callout: none !important;
+              overscroll-behavior: none !important;
+            }
+          </style>
+          <script>
+            // Cap Retina WebGL resolution to reduce iPad GPU load while keeping UI sharp
+            Object.defineProperty(window, 'devicePixelRatio', {
+              get: () => Math.min(1.5, window.screen.width > 1000 ? 1.5 : 2)
+            });
+          </script>
+          EOF
+
       - name: Initialize Capacitor & Configure Smooth iPadOS Settings
         working-directory: cap-app
         run: |
@@ -57,7 +76,6 @@ jobs:
 
           npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
 
-          # Configure Capacitor iOS to stop jittery WebView scroll/zoom and fix safe-area insets
           cat <<EOF > capacitor.config.json
           {
             "appId": "${{ inputs.bundle_id }}",
