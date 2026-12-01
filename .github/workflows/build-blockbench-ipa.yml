@@ -68,7 +68,7 @@ jobs:
               get: () => Math.min(1.5, window.screen.width > 1000 ? 1.5 : 2)
             });
 
-            // Intercept all Blockbench downloads (click, FileSaver.js dispatchEvent, and blob URLs)
+            // Native iPadOS export bridge (hooks window.saveAs + <a download>)
             (function() {
               const blobStore = new Map();
               const origCreateObjectURL = URL.createObjectURL.bind(URL);
@@ -79,15 +79,18 @@ jobs:
               };
 
               let sharing = false;
-              async function exportNative(url, rawName) {
+              async function exportBlobNative(blobOrUrl, rawName) {
                 if (sharing) return;
                 sharing = true;
                 try {
-                  const filename = (rawName || 'export.glb').replace(/[\\/]/g, '_');
-                  let blob = blobStore.get(url);
-                  if (!blob) {
-                    const res = await fetch(url);
-                    blob = await res.blob();
+                  const filename = (rawName || 'model.glb').replace(/[\\/]/g, '_');
+                  let blob = blobOrUrl;
+                  if (typeof blobOrUrl === 'string') {
+                    blob = blobStore.get(blobOrUrl);
+                    if (!blob) {
+                      const res = await fetch(blobOrUrl);
+                      blob = await res.blob();
+                    }
                   }
                   const base64Data = await new Promise((resolve, reject) => {
                     const reader = new FileReader();
@@ -127,10 +130,19 @@ jobs:
                 }
               }
 
+              // 1. Intercept window.saveAs directly (used by Blockbench / FileSaver.js)
+              Object.defineProperty(window, 'saveAs', {
+                configurable: true,
+                enumerable: true,
+                get: () => (blob, name) => exportBlobNative(blob, name || 'model.glb'),
+                set: () => {}
+              });
+
+              // 2. Fallback: intercept <a download> click & dispatchEvent
               function handleAnchor(el) {
                 if (el instanceof HTMLAnchorElement && el.hasAttribute('download') && el.href &&
                     (el.href.startsWith('blob:') || el.href.startsWith('data:'))) {
-                  exportNative(el.href, el.getAttribute('download') || 'export.glb');
+                  exportBlobNative(el.href, el.getAttribute('download') || 'model.glb');
                   return true;
                 }
                 return false;
@@ -179,7 +191,8 @@ jobs:
               "scrollEnabled": false,
               "zoomEnabled": false,
               "allowsLinkPreview": false,
-              "backgroundColor": "#21252b"
+              "backgroundColor": "#21252b",
+              "appendUserAgent": "Safari/605.1.15"
             }
           }
           EOF
