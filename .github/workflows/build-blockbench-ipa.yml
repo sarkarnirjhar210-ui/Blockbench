@@ -51,7 +51,7 @@ jobs:
             fi
           done
 
-      - name: Inject Smooth Touch & Pixel Ratio Patch
+      - name: Inject Smooth Touch, Pixel Ratio & Native Export Bridge
         run: |
           cat <<'EOF' >> cap-app/www/index.html
           <style>
@@ -67,6 +67,47 @@ jobs:
             Object.defineProperty(window, 'devicePixelRatio', {
               get: () => Math.min(1.5, window.screen.width > 1000 ? 1.5 : 2)
             });
+
+            // Intercept Blockbench web downloads and route to iPadOS Files + Share Sheet
+            (function() {
+              const origClick = HTMLAnchorElement.prototype.click;
+              HTMLAnchorElement.prototype.click = function() {
+                if (this.download && this.href && (this.href.startsWith('blob:') || this.href.startsWith('data:'))) {
+                  const filename = this.download || 'export.glb';
+                  const url = this.href;
+
+                  fetch(url)
+                    .then(res => res.blob())
+                    .then(blob => new Promise((resolve, reject) => {
+                      const reader = new FileReader();
+                      reader.onloadend = () => resolve(reader.result.split(',')[1]);
+                      reader.onerror = reject;
+                      reader.readAsDataURL(blob);
+                    }))
+                    .then(async (base64Data) => {
+                      const plugins = window.Capacitor && window.Capacitor.Plugins;
+                      if (!plugins || !plugins.Filesystem) {
+                        origClick.apply(this, arguments);
+                        return;
+                      }
+                      const saved = await plugins.Filesystem.writeFile({
+                        path: filename,
+                        data: base64Data,
+                        directory: 'DOCUMENTS'
+                      });
+                      if (plugins.Share) {
+                        await plugins.Share.share({
+                          title: filename,
+                          url: saved.uri
+                        });
+                      }
+                    })
+                    .catch(err => console.error('iOS Export Error:', err));
+                  return;
+                }
+                return origClick.apply(this, arguments);
+              };
+            })();
           </script>
           EOF
 
@@ -74,7 +115,7 @@ jobs:
         working-directory: cap-app
         run: |
           npm init -y
-          npm install @capacitor/core@8.5.0 @capacitor/ios@8.5.0
+          npm install @capacitor/core@8.5.0 @capacitor/ios@8.5.0 @capacitor/filesystem@8.5.0 @capacitor/share@8.5.0
           npm install -D @capacitor/cli@8.5.0
 
           npx cap init "Blockbench" "${{ inputs.bundle_id }}" --web-dir=www
