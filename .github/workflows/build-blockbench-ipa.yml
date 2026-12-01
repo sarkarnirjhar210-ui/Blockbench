@@ -53,7 +53,7 @@ jobs:
 
       - name: Inject Smooth Touch, Pixel Ratio & Native Export Bridge
         run: |
-          cat <<'EOF' >> cap-app/www/index.html
+          cat <<'EOF' > patch.html
           <style>
             html, body, #preview, canvas {
               touch-action: none !important;
@@ -68,48 +68,97 @@ jobs:
               get: () => Math.min(1.5, window.screen.width > 1000 ? 1.5 : 2)
             });
 
-            // Intercept Blockbench web downloads and route to iPadOS Files + Share Sheet
+            // Intercept all Blockbench downloads (click, FileSaver.js dispatchEvent, and blob URLs)
             (function() {
+              const blobStore = new Map();
+              const origCreateObjectURL = URL.createObjectURL.bind(URL);
+              URL.createObjectURL = function(obj) {
+                const url = origCreateObjectURL(obj);
+                if (obj instanceof Blob) blobStore.set(url, obj);
+                return url;
+              };
+
+              let sharing = false;
+              async function exportNative(url, rawName) {
+                if (sharing) return;
+                sharing = true;
+                try {
+                  const filename = (rawName || 'export.glb').replace(/[\\/]/g, '_');
+                  let blob = blobStore.get(url);
+                  if (!blob) {
+                    const res = await fetch(url);
+                    blob = await res.blob();
+                  }
+                  const base64Data = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(String(reader.result).split(',')[1]);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(blob);
+                  });
+
+                  const plugins = window.Capacitor && window.Capacitor.Plugins;
+                  if (!plugins || !plugins.Filesystem) {
+                    alert('Capacitor Filesystem plugin not loaded.');
+                    return;
+                  }
+                  const saved = await plugins.Filesystem.writeFile({
+                    path: filename,
+                    data: base64Data,
+                    directory: 'DOCUMENTS'
+                  });
+                  if (plugins.Share) {
+                    try {
+                      await plugins.Share.share({
+                        title: filename,
+                        files: [saved.uri]
+                      });
+                    } catch (e) {
+                      if (!e || e.message !== 'Share canceled') {
+                        alert('Saved to Files -> On My iPad -> Blockbench/' + filename);
+                      }
+                    }
+                  } else {
+                    alert('Saved to Files -> On My iPad -> Blockbench/' + filename);
+                  }
+                } catch (err) {
+                  alert('Export error: ' + (err && err.message ? err.message : err));
+                } finally {
+                  sharing = false;
+                }
+              }
+
+              function handleAnchor(el) {
+                if (el instanceof HTMLAnchorElement && el.hasAttribute('download') && el.href &&
+                    (el.href.startsWith('blob:') || el.href.startsWith('data:'))) {
+                  exportNative(el.href, el.getAttribute('download') || 'export.glb');
+                  return true;
+                }
+                return false;
+              }
+
               const origClick = HTMLAnchorElement.prototype.click;
               HTMLAnchorElement.prototype.click = function() {
-                if (this.download && this.href && (this.href.startsWith('blob:') || this.href.startsWith('data:'))) {
-                  const filename = this.download || 'export.glb';
-                  const url = this.href;
-
-                  fetch(url)
-                    .then(res => res.blob())
-                    .then(blob => new Promise((resolve, reject) => {
-                      const reader = new FileReader();
-                      reader.onloadend = () => resolve(reader.result.split(',')[1]);
-                      reader.onerror = reject;
-                      reader.readAsDataURL(blob);
-                    }))
-                    .then(async (base64Data) => {
-                      const plugins = window.Capacitor && window.Capacitor.Plugins;
-                      if (!plugins || !plugins.Filesystem) {
-                        origClick.apply(this, arguments);
-                        return;
-                      }
-                      const saved = await plugins.Filesystem.writeFile({
-                        path: filename,
-                        data: base64Data,
-                        directory: 'DOCUMENTS'
-                      });
-                      if (plugins.Share) {
-                        await plugins.Share.share({
-                          title: filename,
-                          url: saved.uri
-                        });
-                      }
-                    })
-                    .catch(err => console.error('iOS Export Error:', err));
-                  return;
-                }
+                if (handleAnchor(this)) return;
                 return origClick.apply(this, arguments);
+              };
+
+              const origDispatch = EventTarget.prototype.dispatchEvent;
+              EventTarget.prototype.dispatchEvent = function(event) {
+                if (event && event.type === 'click' && handleAnchor(this)) return true;
+                return origDispatch.apply(this, arguments);
               };
             })();
           </script>
           EOF
+
+          node -e '
+            const fs = require("fs");
+            const patch = fs.readFileSync("patch.html", "utf8");
+            let html = fs.readFileSync("cap-app/www/index.html", "utf8");
+            html = html.includes("<head>") ? html.replace("<head>", "<head>\n" + patch) : patch + html;
+            fs.writeFileSync("cap-app/www/index.html", html);
+          '
+          rm -f patch.html
 
       - name: Initialize Capacitor & Configure Smooth iPadOS Settings
         working-directory: cap-app
@@ -169,7 +218,9 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UIStatusBarHidden bool true" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Set :UIStatusBarHidden true" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST" || \
-            /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance bool false" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :UIViewControllerBasedStatusBarAppearance false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryAddUsageDescription string Save exported textures to Photos" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Set :NSPhotoLibraryAddUsageDescription Save exported textures to Photos" "$PLIST"
 
       - name: Build Unsigned .app with xcodebuild
         working-directory: cap-app/ios/App
