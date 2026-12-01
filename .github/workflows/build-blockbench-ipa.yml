@@ -14,6 +14,9 @@ on:
         default: 'com.custom.blockbench'
         type: string
 
+permissions:
+  contents: write
+
 jobs:
   build-ipa:
     runs-on: macos-15
@@ -164,9 +167,10 @@ jobs:
           zip -r -y -q Blockbench-iPadOS-unsigned.ipa Payload
           ls -lh Blockbench-iPadOS-unsigned.ipa
 
-      - name: Upload Unsigned IPA Artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish Unsigned IPA to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: Blockbench-iPadOS-unsigned-ipa
-          path: cap-app/ios/App/Blockbench-iPadOS-unsigned.ipa
-          retention-days: 14
+          tag_name: build-${{ github.run_number }}
+          name: Blockbench iPadOS (Build #${{ github.run_number }})
+          files: cap-app/ios/App/Blockbench-iPadOS-unsigned.ipa
+          make_latest: true
